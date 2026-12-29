@@ -65,6 +65,8 @@ class FakeCli:
         self.sent_keys = []
         self.renamed = []
         self.agent_renamed = []
+        self.tabs_now = []
+        self.tab_renamed = []
 
     def agents(self):
         return list(self.agents_now)
@@ -74,6 +76,15 @@ class FakeCli:
 
     def workspaces(self):
         return list(self.workspaces_now)
+
+    def tabs(self):
+        return list(self.tabs_now)
+
+    def rename_tab(self, tab_id, label):
+        self.tab_renamed.append((tab_id, label))
+        for tab in self.tabs_now:
+            if tab.get("tab_id") == tab_id:
+                tab["label"] = label
 
     def notification(self, title, body):
         self.notifications.append((title, body))

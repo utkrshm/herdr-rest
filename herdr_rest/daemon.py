@@ -133,6 +133,7 @@ class Daemon(IdlePolicyMixin, PresentationMixin, AgentLifecycleMixin):
                 self.focus_retry_at.pop(terminal, None)
 
             self.registry.save(records)
+            self._sync_tab_marks(records, panes)
 
         self._publish_inactivity()
 

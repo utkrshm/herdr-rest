@@ -29,6 +29,8 @@ I tried to build this plugin keeping all of that in mind, and coming to a genera
 - Put the agent you are looking at to sleep right away with a hotkey, even in
   the focused project.
 - Find sleeping agents in Go To, with their coding-agent type and session title.
+- See at a glance which tabs hold a sleeping agent: their names get an `[R]`
+  suffix until the agent wakes.
 - View agent states, inactivity countdowns, and last-active times inside Herdr.
 - Recover sleeping sessions across Herdr restarts when their destinations can
   be verified.
@@ -125,13 +127,22 @@ Once installed, pause and resume are automatic:
    [sleeping] opencode: Fix authentication tests
    ```
 
+   Its tab name also gets an `[R]` suffix, so a tab named `2` shows as
+   `2 [R]`. A tab holding several agents keeps the suffix while any of them
+   is sleeping.
+
 4. Select that pane to resume the same session. Resume begins after the focus
-   debounce; the coding agent's own startup may take longer.
+   debounce; the coding agent's own startup may take longer. The tab name
+   returns to `2` as soon as the agent wakes.
 
 Herdr Rest attempts a notification 30 seconds before an eligible agent sleeps.
 Pausing does not depend on notification delivery.
 
-After resume, the original pane label or automatic naming is restored. Labels
+After resume, the original pane label or automatic naming is restored.
+Herdr cannot give a tab back its automatic, position-based name, so a numbered
+tab keeps its number as a fixed name after waking: it no longer renumbers when
+you close or reorder tabs before it. If you rename a tab while its agent is
+sleeping, the new name gets the suffix and is kept on wake. Labels
 you edit while a session sleeps and explicitly assigned agent names are
 preserved. Temporary launch names are cleared so Go To and the sidebar show
 normal tab/pane names and coding-agent labels.

@@ -51,6 +51,9 @@ class Herdr:
     def workspaces(self) -> list[dict[str, Any]]:
         return _objects(self.json("workspace", "list"), "workspaces")
 
+    def tabs(self) -> list[dict[str, Any]]:
+        return _objects(self.json("tab", "list"), "tabs")
+
     def notification(self, title: str, body: str) -> dict[str, Any]:
         return _object(self.json("notification", "show", title, "--body", body), "result")
 
@@ -59,6 +62,11 @@ class Herdr:
 
     def rename_pane(self, pane_id: str, label: str | None) -> None:
         self.json("pane", "rename", pane_id, "--clear" if label is None else label)
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        # Herdr has no way to restore a tab's automatic name, so this always
+        # sets an explicit label (an empty one is accepted).
+        self.json("tab", "rename", tab_id, label)
 
     def rename_agent(self, target: str, name: str | None) -> None:
         self.json("agent", "rename", target, "--clear" if name is None else name)

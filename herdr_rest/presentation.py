@@ -13,8 +13,83 @@ from .policy import ELIGIBLE, activity_identity, session_identity
 from .state import FileLock, Registry
 
 
+TAB_MARK_SUFFIX = " [R]"
+
+
+def tab_marker(label: str) -> str:
+    return f"{label}{TAB_MARK_SUFFIX}" if label else TAB_MARK_SUFFIX.strip()
+
+
 class PresentationMixin:
     """Presentation methods operating on the state owned by Daemon."""
+
+    def _sync_tab_marks(self, records: dict[str, dict[str, Any]], panes: list[dict[str, Any]]) -> None:
+        """Add " [R]" to tabs holding a sleeping agent and remove it once none are left.
+
+        The original label is saved before renaming, so a crash or watcher
+        restart can still restore it. A tab the user renames while it is
+        marked adopts the new name; a tab renamed after waking is left alone.
+        """
+        try:
+            tabs = self.cli.tabs()
+        except CliError:
+            return
+        tab_by_id = {tab["tab_id"]: tab for tab in tabs if isinstance(tab.get("tab_id"), str)}
+        tab_by_pane = {pane.get("pane_id"): pane.get("tab_id") for pane in panes}
+        sleeping: set[str] = set()
+        for record in records.values():
+            if record.get("stop_failed"):
+                continue
+            tab_id = tab_by_pane.get(record.get("pane_id")) or record.get("tab_id")
+            if isinstance(tab_id, str):
+                sleeping.add(tab_id)
+
+        store = Registry(self.mutation_lock.parent, "tab-marks.json")
+        marks = store.load()
+        changed = False
+
+        for tab_id, mark in list(marks.items()):
+            tab = tab_by_id.get(tab_id)
+            if tab is None:
+                marks.pop(tab_id)
+                changed = True
+                continue
+            if tab_id in sleeping:
+                continue
+            if tab.get("label") == mark.get("marker"):
+                try:
+                    self.cli.rename_tab(tab_id, str(mark.get("original") or ""))
+                except CliError:
+                    # Keep the mark so the next poll retries the restore.
+                    continue
+            marks.pop(tab_id)
+            changed = True
+
+        for tab_id in sleeping:
+            tab = tab_by_id.get(tab_id)
+            if tab is None:
+                continue
+            label = tab.get("label") if isinstance(tab.get("label"), str) else ""
+            mark = marks.get(tab_id)
+            if mark is not None and label == mark.get("marker"):
+                continue
+            if label.endswith(TAB_MARK_SUFFIX) or label == TAB_MARK_SUFFIX.strip():
+                # Already marked (for example, the mark file was lost); adopt it
+                # rather than adding a second suffix.
+                original = label[: -len(TAB_MARK_SUFFIX)] if label.endswith(TAB_MARK_SUFFIX) else ""
+                marks[tab_id] = {"original": original, "marker": label}
+                changed = True
+                continue
+            marks[tab_id] = {"original": label, "marker": tab_marker(label)}
+            store.save(marks)
+            try:
+                self.cli.rename_tab(tab_id, marks[tab_id]["marker"])
+            except CliError:
+                # Retried on the next poll; the saved original stays correct.
+                pass
+
+        if changed:
+            store.save(marks)
 
     def _agent_title(self, agent: dict[str, Any], pane: dict[str, Any] | None) -> str:
         if isinstance(pane, dict):
