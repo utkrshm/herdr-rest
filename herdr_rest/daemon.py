@@ -16,7 +16,7 @@ from .herdr import CliError, Herdr
 from .lifecycle import AgentLifecycleMixin
 from .policy import IdlePolicyMixin, is_trackable_agent
 from .presentation import PresentationMixin
-from .state import FileLock, Registry, Singleton
+from .state import FileLock, Registry, Singleton, take_sleep_requests
 
 
 class Daemon(IdlePolicyMixin, PresentationMixin, AgentLifecycleMixin):
@@ -102,6 +102,9 @@ class Daemon(IdlePolicyMixin, PresentationMixin, AgentLifecycleMixin):
             records = self.registry.load()
             records = self._reconcile(records, agents, panes)
             self._resume_focused(records, panes, now)
+
+            for request in take_sleep_requests(self.mutation_lock.parent):
+                self._sleep_requested(request, agents, records)
 
             for agent in agents:
                 terminal = agent.get("terminal_id")

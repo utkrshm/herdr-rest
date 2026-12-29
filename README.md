@@ -26,6 +26,8 @@ I tried to build this plugin keeping all of that in mind, and coming to a genera
 
 - Automatically pause idle agents in unfocused projects to free memory.
 - Resume the same native session when you focus its pane.
+- Put the agent you are looking at to sleep right away with a hotkey, even in
+  the focused project.
 - Find sleeping agents in Go To, with their coding-agent type and session title.
 - View agent states, inactivity countdowns, and last-active times inside Herdr.
 - Recover sleeping sessions across Herdr restarts when their destinations can
@@ -133,6 +135,35 @@ After resume, the original pane label or automatic naming is restored. Labels
 you edit while a session sleeps and explicitly assigned agent names are
 preserved. Temporary launch names are cleared so Go To and the sidebar show
 normal tab/pane names and coding-agent labels.
+
+## Sleep an agent now
+
+Automatic sleep never touches the project you are working in. To free an
+agent's memory right away, even in the focused project, use the **Sleep focused
+agent** action. Add it to your Herdr `config.toml`:
+
+```toml
+[[keys.command]]
+key = "prefix+shift+s"
+type = "plugin_action"
+command = "herdr.rest.sleep"
+description = "Sleep focused agent"
+```
+
+Reload keybindings with **prefix, Shift-R**. With a Ctrl-Space prefix, press
+Ctrl-Space, then Shift-S, while the agent's pane is focused.
+
+1. The agent stops the same way as automatic sleep, and its pane gets the
+   `[sleeping]` label.
+2. It stays asleep while you keep looking at it, so pressing the key never
+   restarts it on the spot.
+3. Move to another tab or pane, then come back to it. The same session resumes.
+
+Only agents waiting for input (`idle` or `done`) can sleep. A `working` or
+`blocked` agent is never interrupted, and Codex still needs an empty composer.
+If the agent cannot sleep, Herdr Rest shows a notification saying why. Requests
+older than 30 seconds, for example ones sent while the watcher was not
+running, are ignored.
 
 ## Inactivity view
 

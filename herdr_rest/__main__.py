@@ -6,7 +6,7 @@ import os
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Herdr Rest internal entry points")
-    parser.add_argument("command", nargs="?", default="run", choices=("start", "run", "focus", "open-view", "view"))
+    parser.add_argument("command", nargs="?", default="run", choices=("start", "run", "focus", "sleep", "open-view", "view"))
     command = parser.parse_args(argv).command
 
     if command == "start":
@@ -21,6 +21,16 @@ def main(argv: list[str] | None = None) -> int:
         from .state import request_focus
 
         request_focus()
+    elif command == "sleep":
+        import sys
+
+        from .state import request_sleep, target_pane
+
+        pane = target_pane()
+        if pane is None:
+            print("herdr-rest: no focused pane to put to sleep", file=sys.stderr)
+            return 1
+        request_sleep(pane)
     elif command == "open-view":
         from .view import open_view
 

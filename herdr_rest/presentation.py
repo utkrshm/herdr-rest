@@ -69,6 +69,12 @@ class PresentationMixin:
         except CliError:
             pass
 
+    def _notify(self, title: str, body: str) -> None:
+        try:
+            self.cli.notification(title[:80], body[:240])
+        except CliError:
+            pass
+
     def _restore_sleeping_label(self, record: dict[str, Any]) -> bool:
         marker = record.get("sleeping_label")
         if marker is None:

@@ -9,6 +9,9 @@ from .state import Registry
 
 
 ELIGIBLE = {"idle"}
+# States in which the sleep action may stop an agent. Both mean the agent is
+# waiting for input; a working or blocked agent is never interrupted.
+MANUAL_ELIGIBLE = {"idle", "done"}
 
 
 def session_identity(agent: dict[str, Any]) -> dict[str, str] | None:

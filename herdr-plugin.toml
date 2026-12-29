@@ -18,6 +18,12 @@ title = "Agent inactivity"
 contexts = ["workspace"]
 command = ["python3", "-m", "herdr_rest", "open-view"]
 
+[[actions]]
+id = "sleep"
+title = "Sleep focused agent"
+contexts = ["pane"]
+command = ["python3", "-m", "herdr_rest", "sleep"]
+
 [[panes]]
 id = "inactivity"
 title = "Agent inactivity"

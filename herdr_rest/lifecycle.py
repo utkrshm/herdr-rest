@@ -11,8 +11,15 @@ from typing import Any
 
 from .agents import original_agent_name, process_identity, resume_args, same_process
 from .herdr import CliError
+from .policy import MANUAL_ELIGIBLE, is_trackable_agent
 from .recovery import rebind_record, restored_pane
 from .state import Registry
+
+
+# A sleep request older than this is discarded instead of acting on a pane the
+# user may no longer be looking at (for example, one queued while the watcher
+# was not running).
+SLEEP_REQUEST_TTL_SECONDS = 30.0
 
 
 logger = logging.getLogger(__name__)
@@ -147,31 +154,87 @@ class AgentLifecycleMixin:
 
         return records
 
-    def _hibernate(self, agent: dict[str, Any], records: dict[str, dict[str, Any]]) -> None:
+    def _sleep_requested(self, request: dict[str, Any], agents: list[dict[str, Any]], records: dict[str, dict[str, Any]]) -> None:
+        """Put the agent in a requested pane to sleep, even in a focused workspace."""
+        pane_id, requested_at = request.get("pane_id"), request.get("requested_at")
+        if not isinstance(pane_id, str) or not pane_id:
+            return
+        if isinstance(requested_at, bool) or not isinstance(requested_at, (int, float)):
+            return
+        if abs(self.wall_clock() - requested_at) > SLEEP_REQUEST_TTL_SECONDS:
+            logger.info("Discarded stale sleep request for %s", pane_id)
+            return
+        if any(record.get("pane_id") == pane_id for record in records.values()):
+            return
+
+        agent = next((item for item in agents if item.get("pane_id") == pane_id), None)
+        if agent is None or not is_trackable_agent(agent):
+            self._notify("Herdr Rest", "No supported agent session in this pane to put to sleep.")
+            return
+        status = agent.get("agent_status")
+        if status not in MANUAL_ELIGIBLE or agent.get("launch_pending"):
+            self._notify("Herdr Rest", f"Agent is {status or 'starting'}. It can sleep once it is idle.")
+            return
+        if not self._hibernate(agent, records, manual=True):
+            self._notify("Herdr Rest", "Sleep cancelled: the agent changed, has unsent input, or did not stop.")
+
+    def _manual_fingerprint(self, agent: dict[str, Any]) -> dict[str, Any] | None:
+        # A manual sleep must not be cancelled just because focus moves away
+        # while the agent stops; every other identity field still applies.
+        fingerprint = self._fingerprint(agent)
+        if fingerprint is not None:
+            fingerprint.pop("focused", None)
+        return fingerprint
+
+    @staticmethod
+    def _manual_eligible(agent: dict[str, Any], _pane: dict[str, Any] | None = None) -> bool:
+        return agent.get("agent_status") in MANUAL_ELIGIBLE and not agent.get("launch_pending")
+
+    def _manual_ready(self, terminal: Any, expected: dict[str, Any]) -> bool:
+        try:
+            latest = next((item for item in self.cli.agents() if item.get("terminal_id") == terminal), None)
+        except CliError:
+            return False
+        return latest is not None and self._manual_fingerprint(latest) == expected and self._manual_eligible(latest)
+
+    def _hibernate(self, agent: dict[str, Any], records: dict[str, dict[str, Any]], manual: bool = False) -> bool:
+        """Stop an agent and keep its resume record. Return true once it has stopped.
+
+        Automatic sleep requires an unfocused workspace and an expired idle
+        timer. Manual sleep (the sleep action) skips both, but every process
+        identity and stop-safety check is shared.
+        """
         terminal, pane_id = agent.get("terminal_id"), agent.get("pane_id")
         workspace_id = agent.get("workspace_id")
+        fingerprint = self._manual_fingerprint if manual else self._fingerprint
+        eligible = self._manual_eligible if manual else self._eligible
 
         try:
-            expected = self._fingerprint(agent)
+            expected = fingerprint(agent)
             if expected is None:
-                return
+                return False
 
-            if not self._fresh_agent_ready(terminal, expected, workspace_id):
-                return
+            def ready() -> bool:
+                if manual:
+                    return self._manual_ready(terminal, expected)
+                return self._fresh_agent_ready(terminal, expected, workspace_id)
+
+            if not ready():
+                return False
 
             latest = next((item for item in self.cli.agents() if item.get("terminal_id") == terminal), None)
             latest_pane = next((item for item in self.cli.panes() if item.get("terminal_id") == terminal), None)
-            if not latest or latest.get("workspace_id") != workspace_id or self._fingerprint(latest) != expected or not self._eligible(latest, latest_pane):
-                return
+            if not latest or latest.get("workspace_id") != workspace_id or fingerprint(latest) != expected or not eligible(latest, latest_pane):
+                return False
 
             process = process_identity(self.cli.process_info(pane_id), latest["agent_session"]["agent"])
             if not process or not same_process(process, latest["agent_session"]["agent"]):
-                return
+                return False
 
             latest_after_info = next((item for item in self.cli.agents() if item.get("terminal_id") == terminal), None)
             latest_after_pane = next((item for item in self.cli.panes() if item.get("terminal_id") == terminal), None)
-            if not latest_after_info or self._fingerprint(latest_after_info) != expected or not self._eligible(latest_after_info, latest_after_pane):
-                return
+            if not latest_after_info or fingerprint(latest_after_info) != expected or not eligible(latest_after_info, latest_after_pane):
+                return False
 
             session = latest_after_info["agent_session"]
             record = {
@@ -193,21 +256,27 @@ class AgentLifecycleMixin:
                 "session_title": self._session_title(latest_after_info, latest_after_pane),
                 "last_active_at": self.activity_history.get(terminal, {}).get("last_active_at"),
             }
+            if manual:
+                # The user is looking at this pane. Resume waits until focus
+                # has left it and then returns.
+                record["manual"] = True
+                record["await_unfocus"] = True
             records[terminal] = record
             self.registry.save(records)
 
             # Recheck the exact process immediately before the only stop action.
-            if not self._fresh_agent_ready(terminal, expected, workspace_id) or not same_process(process, session["agent"]):
+            if not ready() or not same_process(process, session["agent"]):
                 records.pop(terminal, None)
-                return
+                self.registry.save(records)
+                return False
 
             if session["agent"] == "codex":
-                if not self._codex_editor_empty(terminal, pane_id, expected, process):
+                if not self._codex_editor_empty(terminal, pane_id, expected, process, fingerprint, eligible):
                     # No input was sent. Do not pin a live agent in recovery;
                     # the next poll may retry after its draft is cleared.
                     records.pop(terminal, None)
                     self.registry.save(records)
-                    return
+                    return False
                 self.cli.send_key(pane_id, "ctrl+d")
                 record["stop_method"] = "herdr_agent_send_keys_ctrl_d"
             else:
@@ -230,16 +299,28 @@ class AgentLifecycleMixin:
             if same_process(process, session["agent"]) or any(item.get("terminal_id") == terminal for item in self.cli.agents()):
                 record["stop_failed"] = True
                 self.registry.save(records)
-                return
+                return False
 
-            self.registry.save(records)
             sleeping_pane = next((item for item in self.cli.panes() if item.get("terminal_id") == terminal and item.get("pane_id") == pane_id), None)
+            if manual and sleeping_pane is not None and not sleeping_pane.get("focused"):
+                # Focus already moved away while the agent was stopping.
+                record.pop("await_unfocus", None)
+            self.registry.save(records)
             if sleeping_pane is not None:
                 self._sync_sleeping_label(record, sleeping_pane, records)
+            return True
         except (CliError, KeyError, OSError):
-            return
+            return False
 
-    def _codex_editor_empty(self, terminal: str, pane_id: str, expected: dict[str, Any], process: dict[str, Any]) -> bool:
+    def _codex_editor_empty(
+        self,
+        terminal: str,
+        pane_id: str,
+        expected: dict[str, Any],
+        process: dict[str, Any],
+        fingerprint: Any = None,
+        eligible: Any = None,
+    ) -> bool:
         """Return true only for Codex's identifiable empty-composer prompt.
 
         A missing/changed screen is deliberately treated as non-empty. This is
@@ -251,9 +332,11 @@ class AgentLifecycleMixin:
         prompt_rows = [line.strip() for line in text.splitlines() if line.strip().startswith("› ")]
         if not prompt_rows or prompt_rows[-1] != "› Ask Codex to do anything":
             return False
+        fingerprint = fingerprint or self._fingerprint
+        eligible = eligible or self._eligible
         latest = next((item for item in self.cli.agents() if item.get("terminal_id") == terminal), None)
         latest_pane = next((item for item in self.cli.panes() if item.get("terminal_id") == terminal), None)
-        if not latest or self._fingerprint(latest) != expected or not self._eligible(latest, latest_pane):
+        if not latest or fingerprint(latest) != expected or not eligible(latest, latest_pane):
             return False
         return same_process(process, "codex")
 
@@ -293,6 +376,15 @@ class AgentLifecycleMixin:
         for terminal, record in list(records.items()):
             pane = next((item for item in panes if item.get("pane_id") == record.get("pane_id") and item.get("terminal_id") == terminal), None)
             if not pane or not pane.get("focused"):
+                if pane is not None and record.pop("await_unfocus", None):
+                    # A manually slept pane has lost focus; its next focus resumes it.
+                    self.registry.save(records)
+                self.focus_since.pop(terminal, None)
+                self.focus_retry_at.pop(terminal, None)
+                continue
+
+            if record.get("await_unfocus"):
+                # Still focused since the sleep action; stay asleep.
                 self.focus_since.pop(terminal, None)
                 self.focus_retry_at.pop(terminal, None)
                 continue

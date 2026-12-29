@@ -58,11 +58,14 @@ class TestInactivityView(unittest.TestCase):
             view.open_view()
         client.return_value.json.assert_called_once_with("plugin", "pane", "open", "--plugin", "herdr.rest", "--entrypoint", "inactivity")
 
-    def test_manifest_exposes_only_the_embedded_view_action(self):
+    def test_manifest_exposes_the_view_and_sleep_actions(self):
         root = Path(__file__).resolve().parents[1]
         with (root / "herdr-plugin.toml").open("rb") as stream:
             manifest = tomllib.load(stream)
-        self.assertEqual([item["id"] for item in manifest["actions"]], ["inactivity"])
+        actions = {item["id"]: item for item in manifest["actions"]}
+        self.assertEqual(list(actions), ["inactivity", "sleep"])
+        self.assertEqual(actions["sleep"]["command"], ["python3", "-m", "herdr_rest", "sleep"])
+        self.assertEqual(actions["sleep"]["contexts"], ["pane"])
         self.assertEqual(manifest["panes"][0]["placement"], "popup")
         self.assertEqual(manifest["panes"][0]["command"], ["python3", "-m", "herdr_rest", "view"])
         self.assertEqual(manifest["startup"][0]["command"], ["python3", "-m", "herdr_rest", "start"])
